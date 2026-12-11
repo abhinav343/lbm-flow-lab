@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LBM Flow Lab</title>
+<style>
+  :root { --ink:#1d2330; --muted:#5d6675; --line:#d9dde4; --panel:#f5f6f8; --accent:#2563eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:#fff; }
+  main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .wrap { border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#fff; }
+  canvas#flow { display:block; width:100%; height:auto; cursor:crosshair; image-rendering:auto; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px 22px; align-items:center; padding:12px 14px; background:var(--panel); border-top:1px solid var(--line); }
+  .controls label { font-size:13px; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  .controls output { font-variant-numeric: tabular-nums; color:var(--ink); min-width:30px; display:inline-block; }
+  select, button { font:inherit; font-size:14px; padding:5px 10px; border-radius:6px; border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .stats { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin:14px 0; }
+  .stat { background:var(--panel); border-radius:8px; padding:10px 12px; }
+  .stat .k { font-size:12px; color:var(--muted); }
+  .stat .v { font-size:20px; font-variant-numeric: tabular-nums; }
+  .note { font-size:13px; color:var(--muted); }
+  canvas#lift { width:100%; height:90px; display:block; background:var(--panel); border-radius:8px; }
+  section.explain { margin-top: 26px; }
+  section.explain h2 { font-size:18px; margin: 18px 0 6px; }
+  table { border-collapse: collapse; font-size:14px; margin: 8px 0; }
+  td, th { border-bottom:1px solid var(--line); padding:5px 12px 5px 0; text-align:left; }
+  .key { display:inline-block; width:10px; height:10px; border-radius:2px; vertical-align:middle; margin:0 4px 0 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LBM Flow Lab</h1>
+  <p class="sub">A lattice Boltzmann fluid solver running live in your browser. Pick a Reynolds number and a body, or draw your own obstacles with the mouse.
+    Colour shows vorticity:<span class="key" style="background:#e23b3b"></span>anticlockwise<span class="key" style="background:#3355e0"></span>clockwise.</p>
+
+  <div class="wrap">
+    <canvas id="flow"></canvas>
+    <div class="controls">
+      <label>Reynolds number <input id="re" type="range" min="20" max="300" step="5" value="100"> <output id="reOut">100</output></label>
+      <label>Body <select id="shape">
+        <option value="circle">Circle</option><option value="square">Square</option>
+        <option value="plate">Flat plate</option><option value="pair">Two circles</option>
+        <option value="airfoil">Airfoil at 10°</option><option value="none">Nothing (draw your own)</option>
+      </select></label>
+      <label>Mouse <select id="tool"><option value="draw">draws walls</option><option value="erase">erases walls</option></select></label>
+      <label>Speed <input id="speed" type="range" min="1" max="40" value="12"> <output id="speedOut">12</output></label>
+      <button id="pause">Pause</button>
+      <button id="reset" class="primary">Restart</button>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Time step</div><div class="v" id="sStep">0</div></div>
+    <div class="stat"><div class="k">Drag coefficient (mean)</div><div class="v" id="sCd">–</div></div>
+    <div class="stat"><div class="k">Shedding Strouhal number</div><div class="v" id="sSt">–</div></div>
+    <div class="stat"><div class="k">Experiment, isolated cylinder</div><div class="v" id="sWil">–</div></div>
+  </div>
+  <canvas id="lift"></canvas>
+  <p class="note" id="status">Lift coefficient over time. Shedding shows up as a steady wave; the Strouhal number appears once it settles.</p>
+
+  <section class="explain">
+    <h2>How it works</h2>
+    <p>The fluid is represented by populations of fictitious particles on a grid, each moving along one of nine directions (the D2Q9 lattice).
+      Every time step they relax towards a local equilibrium (collision) and hop to the neighbouring node (streaming).
+      Density and velocity are sums over those populations, and in the limit of slow flow this recovers the incompressible Navier–Stokes equations, with viscosity ν = (τ − ½)/3 set by the relaxation time τ.</p>
+    <p>This page uses the two-relaxation-time (TRT) collision, which stays stable on this coarse grid where the simpler BGK model blows up.
+      Bodies are a mask of solid cells with half-way bounce-back walls; the force on them comes from the momentum the bounce-back exchanges.
+      Fluid enters on the left through a Zou–He velocity inlet and leaves on the right. The top and bottom wrap around, so the body repeats every 10 diameters across the flow, which nudges the frequency a few per cent above an isolated body.</p>
+    <h2>How far to trust it</h2>
+    <p>The same solver, in Python with 17 automated tests, reproduces channel flow and the decaying Taylor–Green vortex against their exact solutions, and at Re = 100 with 20 cells across the cylinder it lands within 1% of the experimental shedding frequency once the spacing effect is removed:</p>
+    <table>
+      <tr><th>Check</th><th>Result</th></tr>
+      <tr><td>Channel flow, exact parabola</td><td>0.05% (BGK); round-off, about 1e-11 (TRT, Λ = 3/16)</td></tr>
+      <tr><td>Taylor–Green decay rate</td><td>0.04%</td></tr>
+      <tr><td>Strouhal number, Re = 100, extrapolated to an isolated cylinder</td><td>0.1675 vs 0.1666 from experiment</td></tr>
+      <tr><td>This page at the default settings (10 cells across)</td><td>St ≈ 0.175, Cd ≈ 1.51, identical to the Python solver</td></tr>
+    </table>
+  </section>
+</main>
+<script src="lbm.js"></script>
+<script>
+(() => {
+  const { Sim, makeBody, strouhal, williamson } = LBMLab;
+  const D = 10, U = 0.1, NX = 26 * D, NY = 10 * D, CXB = 5 * D, CYB = NY / 2 + 1, SCALE = 4;
+  const flow = document.getElementById("flow"), ctx = flow.getContext("2d");
+  flow.width = NX * SCALE; flow.height = NY * SCALE;
+  const off = document.createElement("canvas"); off.width = NX; off.height = NY;
+  const octx = off.getContext("2d"), img = octx.createImageData(NX, NY);
+  const liftCv = document.getElementById("lift"), lctx = liftCv.getContext("2d");
+  const el = id => document.getElementById(id);
+  let sim, w, paused = false, hist;
+
+  function restart(keepWalls) {
+    const re = +el("re").value;
+    const keep = keepWalls === true && sim && el("shape").value === "none" ? sim.solid.slice() : null;
+    sim = new Sim(NX, NY, 3 * U * D / re + 0.5, U);
+    if (keep) sim.solid.set(keep); else makeBody(sim, el("shape").value, CXB, CYB, D);
+    sim.init(CXB, CYB, D);
+    w = new Float64Array(sim.N);
+    hist = { t: [], cl: [], cd: [] };
+    el("sWil").textContent = el("shape").value === "circle" && re >= 50 && re <= 180 ? williamson(re).toFixed(3) : "–";
+  }
+
+  function draw() {
+    sim.vorticity(w);
+    const s = 1 / 0.02, d = img.data;
+    for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) {
+      const k = y * NX + x, p = ((NY - 1 - y) * NX + x) * 4;
+      if (sim.solid[k]) { d[p] = d[p + 1] = d[p + 2] = 90; d[p + 3] = 255; continue; }
+      let v = w[k] * s; v = v > 1 ? 1 : v < -1 ? -1 : v;
+      d[p] = 255 * (v > 0 ? 1 : 1 + v); d[p + 1] = 255 * (1 - Math.abs(v)); d[p + 2] = 255 * (v < 0 ? 1 : 1 - v); d[p + 3] = 255;
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(off, 0, 0, flow.width, flow.height);
+  }
+
+  function drawLift() {
+    const W = liftCv.clientWidth, H = liftCv.clientHeight;
+    if (liftCv.width !== W) { liftCv.width = W; liftCv.height = H; }
+    lctx.clearRect(0, 0, W, H);
+    const n = hist.cl.length, m = Math.min(n, 1200); if (m < 2) return;
+    const a = hist.cl.slice(n - m); let amp = 0.05; for (const v of a) amp = Math.max(amp, Math.abs(v));
+    lctx.strokeStyle = "#c9ced6"; lctx.beginPath(); lctx.moveTo(0, H / 2); lctx.lineTo(W, H / 2); lctx.stroke();
+    lctx.strokeStyle = "#2563eb"; lctx.lineWidth = 1.5; lctx.beginPath();
+    a.forEach((v, i) => { const X = i / (m - 1) * W, Y = H / 2 - v / amp * (H / 2 - 6); i ? lctx.lineTo(X, Y) : lctx.moveTo(X, Y); });
+    lctx.stroke();
+  }
+
+  function stats() {
+    el("sStep").textContent = sim.time.toLocaleString();
+    const n = hist.t.length; if (n < 40) return;
+    const h = Math.floor(n / 2), cd = hist.cd.slice(h), cl = hist.cl.slice(h);
+    el("sCd").textContent = (cd.reduce((x, y) => x + y, 0) / cd.length).toFixed(2);
+    const q = Math.floor(n / 4); let m = 0, v = 0; const last = hist.cl.slice(n - q);
+    for (const x of last) m += x; m /= last.length; for (const x of last) v += (x - m) ** 2; v = Math.sqrt(v / last.length);
+    const st = strouhal(hist.t.slice(h), cl, D, U);
+    if (sim.time < 4000) { el("sSt").textContent = "–"; el("status").textContent = "Settling: the wake needs a few thousand steps to develop."; }
+    else if (v < 0.02 || !isFinite(st)) { el("sSt").textContent = "steady"; el("status").textContent = "The wake is steady: no vortex shedding (a circle starts shedding above Re ≈ 47)."; }
+    else { el("sSt").textContent = st.toFixed(3); el("status").textContent = "Vortex shedding. Strouhal number = shedding frequency × size / speed, measured from zero crossings of the lift."; }
+  }
+
+  function frame() {
+    if (!paused) {
+      const n = +el("speed").value;
+      for (let i = 0; i < n; i++) {
+        sim.step();
+        if (sim.time % 5 === 0) {
+          hist.t.push(sim.time); hist.cl.push(sim.force[1] / (0.5 * U * U * D)); hist.cd.push(sim.force[0] / (0.5 * U * U * D));
+          if (hist.t.length > 4000) { hist.t.shift(); hist.cl.shift(); hist.cd.shift(); }
+        }
+      }
+      draw(); drawLift(); stats();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // drawing walls with the mouse
+  let down = false;
+  function paint(e) {
+    const r = flow.getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left) / r.width * NX), y = NY - 1 - Math.floor((e.clientY - r.top) / r.height * NY);
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const X = x + dx, Y = y + dy; if (X < 3 || X >= NX - 3 || Y < 0 || Y >= NY || dx * dx + dy * dy > 5) continue;
+      const k = Y * NX + X, solid = el("tool").value === "draw" ? 1 : 0;
+      if (sim.solid[k] !== solid) { sim.solid[k] = solid; sim.setEquilibrium(k, 1, solid ? 0 : U, 0); }
+    }
+    hist = { t: [], cl: [], cd: [] };
+    if (paused) draw();
+  }
+  flow.addEventListener("pointerdown", e => { down = true; flow.setPointerCapture(e.pointerId); paint(e); });
+  flow.addEventListener("pointermove", e => { if (down) paint(e); });
+  flow.addEventListener("pointerup", () => { down = false; });
+
+  el("re").addEventListener("input", () => { el("reOut").textContent = el("re").value; });
+  el("re").addEventListener("change", () => restart(true));
+  el("shape").addEventListener("change", () => restart(false));
+  el("speed").addEventListener("input", () => { el("speedOut").textContent = el("speed").value; });
+  el("pause").addEventListener("click", () => { paused = !paused; el("pause").textContent = paused ? "Resume" : "Pause"; });
+  el("reset").addEventListener("click", () => restart(true));
+  restart(false); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
