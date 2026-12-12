@@ -132,6 +132,11 @@
 
   function stats() {
     el("sStep").textContent = sim.time.toLocaleString();
+    if (el("shape").value === "none") { // both coefficients are scaled by the built-in body size, which drawn walls do not have
+      el("sCd").textContent = el("sSt").textContent = "–";
+      el("status").textContent = "Drawn walls: drag and the Strouhal number are only shown for the built-in bodies, because both are scaled by the body's size.";
+      return;
+    }
     const n = hist.t.length; if (n < 40) return;
     const h = Math.floor(n / 2), cd = hist.cd.slice(h), cl = hist.cl.slice(h);
     el("sCd").textContent = (cd.reduce((x, y) => x + y, 0) / cd.length).toFixed(2);
