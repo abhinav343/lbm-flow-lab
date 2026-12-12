@@ -102,7 +102,10 @@ python app.py
 
 `web/index.html` with `web/lbm.js` runs the same method (TRT, bounce-back, Zou–He inlet) live in a
 browser with no install: change the Reynolds number, switch bodies, or draw obstacles with the
-mouse. At the default settings it gives St = 0.175 and Cd = 1.51, the same as the Python solver.
+mouse. At the default settings it gives St = 0.175 and Cd = 1.51, the same as the Python solver. The
+grid is coarse (10 cells across the body), so the Reynolds number stops at 150: every body stays
+stable up to there and blows up between 160 and 180. Walls drawn across much of the channel can still
+make it unstable; the page then stops and says so.
 
 ## Tests
 

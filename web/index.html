@@ -40,7 +40,7 @@
   <div class="wrap">
     <canvas id="flow"></canvas>
     <div class="controls">
-      <label>Reynolds number <input id="re" type="range" min="20" max="300" step="5" value="100"> <output id="reOut">100</output></label>
+      <label>Reynolds number <input id="re" type="range" min="20" max="150" step="5" value="100"> <output id="reOut">100</output></label>
       <label>Body <select id="shape">
         <option value="circle">Circle</option><option value="square">Square</option>
         <option value="plate">Flat plate</option><option value="pair">Two circles</option>
@@ -92,16 +92,16 @@
   const octx = off.getContext("2d"), img = octx.createImageData(NX, NY);
   const liftCv = document.getElementById("lift"), lctx = liftCv.getContext("2d");
   const el = id => document.getElementById(id);
-  let sim, w, paused = false, hist;
+  let sim, w, paused = false, hist, unstable = false;
 
   function restart(keepWalls) {
     const re = +el("re").value;
-    const keep = keepWalls === true && sim && el("shape").value === "none" ? sim.solid.slice() : null;
+    const keep = keepWalls === true && !unstable && sim && el("shape").value === "none" ? sim.solid.slice() : null;
     sim = new Sim(NX, NY, 3 * U * D / re + 0.5, U);
     if (keep) sim.solid.set(keep); else makeBody(sim, el("shape").value, CXB, CYB, D);
     sim.init(CXB, CYB, D);
     w = new Float64Array(sim.N);
-    hist = { t: [], cl: [], cd: [] };
+    hist = { t: [], cl: [], cd: [] }; unstable = false;
     el("sWil").textContent = el("shape").value === "circle" && re >= 50 && re <= 180 ? williamson(re).toFixed(3) : "–";
   }
 
@@ -143,8 +143,24 @@
     else { el("sSt").textContent = st.toFixed(3); el("status").textContent = "Vortex shedding. Strouhal number = shedding frequency × size / speed, measured from zero crossings of the lift."; }
   }
 
+  const UNSTABLE = "The simulation went unstable: on this coarse grid the walls block too much of the flow. Press Restart to clear them, then draw smaller walls or lower the Reynolds number.";
+  // healthy flows here stay below |u| = 0.22 (inlet speed 0.1); an instability passes 0.4 within about 100 steps
+  function tooFast() {
+    const { ux, uy, N } = sim;
+    for (let k = 0; k < N; k++) { const s = ux[k] * ux[k] + uy[k] * uy[k]; if (!(s < 0.16)) return true; }
+    return false;
+  }
+  function drawUnstable() {
+    ctx.fillStyle = "rgba(255,255,255,0.88)"; ctx.fillRect(0, 0, flow.width, flow.height);
+    ctx.fillStyle = "#1d2430"; ctx.textAlign = "center";
+    ctx.font = "600 26px system-ui, sans-serif"; ctx.fillText("The simulation went unstable", flow.width / 2, flow.height / 2 - 22);
+    ctx.font = "20px system-ui, sans-serif";
+    ctx.fillText("The walls block too much of the flow for this coarse grid.", flow.width / 2, flow.height / 2 + 14);
+    ctx.fillText("Press Restart to clear them, then draw smaller walls or lower the Reynolds number.", flow.width / 2, flow.height / 2 + 44);
+  }
+
   function frame() {
-    if (!paused) {
+    if (!paused && !unstable) {
       const n = +el("speed").value;
       for (let i = 0; i < n; i++) {
         sim.step();
@@ -153,6 +169,9 @@
           if (hist.t.length > 4000) { hist.t.shift(); hist.cl.shift(); hist.cd.shift(); }
         }
       }
+      // On this coarse grid, walls that block much of the channel (or a very low viscosity) can make
+      // the method unstable. Stop and say so instead of filling the screen with noise.
+      if (tooFast()) { unstable = true; el("sCd").textContent = el("sSt").textContent = "–"; el("status").textContent = UNSTABLE; drawUnstable(); requestAnimationFrame(frame); return; }
       draw(); drawLift(); stats();
     }
     requestAnimationFrame(frame);
@@ -169,7 +188,7 @@
       if (sim.solid[k] !== solid) { sim.solid[k] = solid; sim.setEquilibrium(k, 1, solid ? 0 : U, 0); }
     }
     hist = { t: [], cl: [], cd: [] };
-    if (paused) draw();
+    if (paused && !unstable) draw();
   }
   flow.addEventListener("pointerdown", e => { down = true; flow.setPointerCapture(e.pointerId); paint(e); });
   flow.addEventListener("pointermove", e => { if (down) paint(e); });
